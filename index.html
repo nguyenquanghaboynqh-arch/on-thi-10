@@ -152,16 +152,17 @@
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     /* =========================================================================
-       1. CẤU HÌNH FIREBASE
+       1. CẤU HÌNH FIREBASE (ĐÃ GẮN SẴN DỰ ÁN onthi10-de7c1)
        ========================================================================= */
-    const firebaseConfig = {
-  apiKey: "AIzaSyDWtkGEiyPIaCEJMB3s0KFztgZGtlqTPoY",
-  authDomain: "onthi10-de7c1.firebaseapp.com",
-  projectId: "onthi10-de7c1",
-  storageBucket: "onthi10-de7c1.firebasestorage.app",
-  messagingSenderId: "462088802580",
-  appId: "1:462088802580:web:3da692d0112b5dfc37b201",
-  measurementId: "G-5H90QNXRGX"
+    const CUSTOM_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDWtkGEiyPIaCEJMB3s0KFztgZGtlqTPoY",
+      authDomain: "onthi10-de7c1.firebaseapp.com",
+      projectId: "onthi10-de7c1",
+      storageBucket: "onthi10-de7c1.firebasestorage.app",
+      messagingSenderId: "462088802580",
+      appId: "1:462088802580:web:3da692d0112b5dfc37b201",
+      measurementId: "G-5H90QNXRGX"
+    };
 
     const SUPER_ADMIN_EMAIL = "nguyenquanghaboynqh@gmail.com";
     const appId = typeof __app_id !== "undefined" ? __app_id : "on-thi-vao-10-app";
@@ -463,15 +464,7 @@
       currentSubmission: null,
       reviewFilter: "all",
 
-      adminTab: "accounts",
-      accountSearch: "",
-      accountClassFilter: "all",
-      accountRoleFilter: "all",
-      retakeTargetExamId: "",
-      examSubjectFilter: "all",
-      monitorSearch: "",
-      monitorExamFilter: "all",
-      monitorOnlyFlagged: false
+      adminTab: "accounts"
     };
 
     /* =========================================================================
@@ -540,7 +533,7 @@
     function formatDateTime(iso) {
       if (!iso) return "—";
       try {
-        return new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" });
+        return new Date(iso).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" });
       } catch (e) { return iso; }
     }
 
@@ -553,21 +546,6 @@
       const list = [];
       exam.sections.forEach(sec => (sec.questions || []).forEach(q => list.push({ ...q, sectionTitle: sec.title, sectionType: sec.type })));
       return list;
-    }
-
-    function isQuestionAnswered(q, ans) {
-      if (ans === undefined || ans === null) return false;
-      if (q.type === "tf") {
-        if (typeof ans !== "object") return false;
-        const keys = (q.statements || []).map(s => s.key);
-        return keys.length > 0 && keys.every(k => ans[k] === true || ans[k] === false);
-      }
-      return String(ans).trim().length > 0;
-    }
-
-    function isQuestionPartiallyAnswered(q, ans) {
-      if (q.type === "tf" && ans && typeof ans === "object") return Object.values(ans).some(v => v === true || v === false);
-      return isQuestionAnswered(q, ans);
     }
 
     function normalizeShortAnswer(val) {
@@ -638,6 +616,15 @@
       };
     }
 
+    function formatStudentAnswerText(q, rawAns) {
+      if (q.type === "tf") {
+        if (!rawAns || typeof rawAns !== "object") return "Chưa chọn";
+        return (q.statements || []).map(s => `${s.key}:${rawAns[s.key] === true ? "Đ" : rawAns[s.key] === false ? "S" : "-"}`).join(", ");
+      }
+      if (rawAns === undefined || rawAns === null || String(rawAns).trim() === "") return "Bỏ trống";
+      return String(rawAns);
+    }
+
     /* =========================================================================
        5. PHÂN QUYỀN & LỚP HỌC
        ========================================================================= */
@@ -654,10 +641,6 @@
       const uids = state.config.coAdminUids || [];
       const emails = (state.config.coAdminEmails || []).map(e => String(e).toLowerCase().trim());
       return (uid && uids.includes(uid)) || (mail && emails.includes(mail));
-    }
-
-    function isAccountAdmin(acc) {
-      return acc ? (isSuperAdminUser(acc.uid, acc.email) || isCoAdminUser(acc.uid, acc.email)) : false;
     }
 
     function isAdmin() {
@@ -689,13 +672,6 @@
       return { allowed: false, reason: "already_completed", latest };
     }
 
-    function canSeeCorrectAnswers(exam, submission) {
-      if (isAdmin() && !state.viewAsStudent) return true;
-      if (exam?.showAnswersAfterSubmit) return true;
-      const grant = state.retakeGrants[`${submission?.studentUid}_${submission?.examId}`];
-      return grant?.showAnswers === true;
-    }
-
     /* =========================================================================
        6. LƯU TRỮ & KHỞI TẠO CHỐNG KẸT XOAY
        ========================================================================= */
@@ -703,7 +679,7 @@
     function pubDoc(name, id) { return doc(db, "artifacts", appId, "public", "data", name, id); }
 
     async function saveRecord(colName, docId, data, merge = true) {
-      if (isCloudMode && state.user) {
+      if (isCloudMode && state.user && state.user.uid !== "guest_pending") {
         await setDoc(pubDoc(colName, docId), data, merge ? { merge: true } : undefined);
       } else {
         if (colName === "settings" && docId === "config") state.config = merge && state.config ? { ...state.config, ...data } : { ...data };
@@ -719,14 +695,14 @@
           if (idx >= 0) state.exams[idx] = merge ? { ...state.exams[idx], ...parsed } : parsed; else state.exams.push(parsed);
         } else if (colName === "retakeGrants") {
           state.retakeGrants[docId] = merge && state.retakeGrants[docId] ? { ...state.retakeGrants[docId], ...data } : { ...data };
+        } else if (colName === "submissions") {
+          const parsed = { ...data, id: docId };
+          try { if (parsed.answersJson) parsed.answers = JSON.parse(parsed.answersJson); } catch (e) {}
+          try { if (parsed.violationLogJson) parsed.violationLog = JSON.parse(parsed.violationLogJson); } catch (e) {}
+          state.submissions = [parsed, ...state.submissions.filter(s => s.id !== docId)];
         }
         render();
       }
-    }
-
-    async function deleteRecord(colName, docId) {
-      if (isCloudMode && state.user) await deleteDoc(pubDoc(colName, docId));
-      else if (colName === "exams") { state.exams = state.exams.filter(e => e.id !== docId); render(); }
     }
 
     async function seedDefaultExamsIfEmpty() {
@@ -745,20 +721,17 @@
     function clearListeners() { unsubscribers.forEach(fn => { try { fn(); } catch (e) {} }); unsubscribers = []; }
 
     function markReadyAndRender() {
-      if (!state.ready) {
-        state.ready = true;
-        if (isAdmin() && state.currentView === "home" && !state.viewAsStudent) {
-          state.currentView = "admin";
-        }
+      state.ready = true;
+      if (isAdmin() && state.currentView === "home" && !state.viewAsStudent) {
+        state.currentView = "admin";
       }
       render();
     }
 
     function startCloudListeners() {
-      if (!isCloudMode || !state.user) return;
+      if (!isCloudMode || !state.user || state.user.uid === "guest_pending") return;
       clearListeners();
 
-      // Chống kẹt xoay nếu Firestore chậm hoặc chưa có rules
       const fallbackTimer = setTimeout(() => {
         if (!state.ready) {
           if (state.exams.length === 0) {
@@ -829,7 +802,7 @@
     }
 
     async function ensureUserProfileDoc(firebaseUser) {
-      if (!firebaseUser) return;
+      if (!firebaseUser || firebaseUser.uid === "guest_pending") return;
       const existing = state.users.find(u => u.uid === firebaseUser.uid);
       const isDefaultAdmin = (firebaseUser.email || "").toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
       try {
@@ -857,8 +830,14 @@
           onAuthStateChanged(auth, async (u) => {
             if (!u) return;
             state.user = u;
+            const banner = document.getElementById("connection-banner");
+            if (banner) banner.classList.add("hidden");
             startCloudListeners();
             await ensureUserProfileDoc(u);
+            if (isAdmin() && !state.viewAsStudent) {
+              state.currentView = "admin";
+            }
+            if (state.ready) render();
           });
 
           if (initialAuthToken) {
@@ -870,25 +849,24 @@
               authErrorMessage = authErr.code || authErr.message || "Auth error";
               const banner = document.getElementById("connection-banner");
               banner.classList.remove("hidden");
-              banner.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1"></i> Firebase chưa bật <strong>Anonymous sign-in</strong> (${escapeHtml(authErrorMessage)}). Hãy bấm <strong>Đăng nhập</strong> bằng Email/Mật khẩu ở góc trên.`;
+              banner.innerHTML = `<i class="fa-solid fa-triangle-exclamation mr-1"></i> Hãy bấm <strong>Đăng nhập</strong> ở góc trên bằng Email/Mật khẩu để vào hệ thống (Firebase chưa bật Anonymous).`;
               if (!state.exams.length) state.exams = [getDefaultMathExam(), getDefaultEnglishExam()];
               state.user = { uid: "guest_pending", email: "", isAnonymous: true };
               markReadyAndRender();
             }
           }
 
-          document.getElementById("footer-status").textContent = "Đã kết nối Firebase • Máy tính & Điện thoại";
+          document.getElementById("footer-status").textContent = "Đã kết nối Firebase (onthi10-de7c1) • Máy tính & Điện thoại";
           return;
         } catch (err) {
           console.warn("Firebase init fallback:", err.message);
         }
       }
 
-      // Demo Mode
       isCloudMode = false;
       const banner = document.getElementById("connection-banner");
       banner.classList.remove("hidden");
-      banner.innerHTML = `<i class="fa-solid fa-flask mr-1"></i> Đang chạy <strong>Chế độ Dùng thử</strong>. Dán <code>firebaseConfig</code> vào đầu file để lưu trực tuyến.`;
+      banner.innerHTML = `<i class="fa-solid fa-flask mr-1"></i> Đang chạy <strong>Chế độ Dùng thử</strong>.`;
       state.user = { uid: "demo_admin_01", email: SUPER_ADMIN_EMAIL, isAnonymous: false };
       state.config = { ownerUid: "demo_admin_01", ownerEmail: SUPER_ADMIN_EMAIL, ownerName: "Giáo viên Admin", coAdmins: [], coAdminUids: [], coAdminEmails: [] };
       state.users = [
@@ -901,7 +879,7 @@
     }
 
     /* =========================================================================
-       7. RENDER HEADER & VIEWS (GIỮ NGUYÊN TÍNH NĂNG ĐẦY ĐỦ)
+       7. RENDER HEADER & VIEWS
        ========================================================================= */
     function renderHeader() {
       const container = document.getElementById("header-actions");
@@ -916,7 +894,7 @@
             <i class="fa-solid ${state.viewAsStudent ? 'fa-shield-halved' : 'fa-user-graduate'}"></i>
             <span class="hidden sm:inline">${state.viewAsStudent ? 'Về Quản trị' : 'Xem như HS'}</span>
           </button>
-        ` : (!hasOwner ? `
+        ` : (!hasOwner && !state.user.isAnonymous ? `
           <button id="btn-claim-admin" class="px-2.5 sm:px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-900 text-xs font-bold transition flex items-center gap-1.5">
             <i class="fa-solid fa-crown"></i><span class="hidden sm:inline">Nhận quyền Admin</span>
           </button>
@@ -927,7 +905,7 @@
         </button>
         <button id="btn-open-auth" class="px-2.5 sm:px-3 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-semibold transition flex items-center gap-1.5">
           <i class="fa-solid ${state.user.isAnonymous ? 'fa-right-to-bracket' : 'fa-user-gear'}"></i>
-          <span class="hidden md:inline">${state.user.isAnonymous ? 'Đăng nhập' : 'Tài khoản'}</span>
+          <span>${state.user.isAnonymous ? 'Đăng nhập' : 'Tài khoản'}</span>
         </button>
       `;
 
@@ -979,9 +957,10 @@
             ${CLASSES.map(c => `<button data-stu-class-tab="${c.id}" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-bold ${state.studentClassTab === c.id ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${c.name}</button>`).join("")}
           </div>
           ${enrolled.length === 0 ? `
-            <div class="bg-white rounded-3xl border border-amber-200 p-8 text-center">
+            <div class="bg-white rounded-3xl border border-amber-200 p-8 text-center space-y-3">
               <h3 class="text-lg font-bold text-slate-800">Tài khoản chưa được xếp lớp</h3>
-              <p class="text-sm text-slate-600 mt-1">Hãy bấm <strong>Đăng nhập</strong> bằng tài khoản của bạn và nhờ Admin thêm vào Lớp Toán hoặc Lớp Tiếng Anh.</p>
+              <p class="text-sm text-slate-600">Hãy bấm <strong>Đăng nhập / Đăng ký</strong> bằng Email của bạn, sau đó nhờ Admin thêm vào Lớp Toán hoặc Lớp Tiếng Anh.</p>
+              <button id="btn-home-open-auth" class="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-bold">Đăng nhập / Đăng ký ngay</button>
             </div>
           ` : `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1010,6 +989,7 @@
     }
 
     function bindStudentHomeEvents() {
+      document.getElementById("btn-home-open-auth")?.addEventListener("click", openAuthModal);
       document.querySelectorAll("[data-stu-class-tab]").forEach(btn => btn.addEventListener("click", () => { state.studentClassTab = btn.dataset.stuClassTab; render(); }));
       document.querySelectorAll("[data-start-exam]").forEach(btn => btn.addEventListener("click", () => startExam(btn.dataset.startExam)));
       document.querySelectorAll("[data-review-sub]").forEach(btn => btn.addEventListener("click", () => {
@@ -1019,7 +999,6 @@
       }));
     }
 
-    /* Các hàm phòng thi, xem lại và Admin giữ gọn đồng bộ */
     async function startExam(examId) {
       const exam = state.exams.find(e => e.id === examId);
       if (!exam) return;
@@ -1043,7 +1022,7 @@
       const ex = state.activeExam;
       return `
         <div class="space-y-4">
-          <div class="sticky top-16 z-20 bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+          <div class="sticky top-16 z-20 bg-white border border-slate-200 rounded-2xl p-3.5 flex items-center justify-between gap-2 shadow-sm">
             <div class="font-bold text-sm truncate">${escapeHtml(ex.title)}</div>
             <div class="flex items-center gap-2 shrink-0">
               <span id="exam-timer-display" class="px-3 py-1.5 rounded-xl bg-slate-100 font-mono font-extrabold text-sm">${formatTime(state.remainingSeconds)}</span>
@@ -1113,7 +1092,7 @@
         answersJson: JSON.stringify(state.answers), violationLogJson: JSON.stringify(state.violationLog), isAutoSubmit: isAuto
       };
       try { await saveRecord("submissions", subId, subData, false); } catch (e) {}
-      state.currentSubmission = { ...subData, answers: { ...state.answers } };
+      state.currentSubmission = { ...subData, answers: { ...state.answers }, violationLog: [...state.violationLog] };
       state.activeExam = null; state.currentView = "result";
       showToast("Đã nộp bài!", "success");
       render();
@@ -1122,7 +1101,7 @@
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && state.currentView === "exam") {
         state.tabSwitches++;
-        state.violationLog.push({ time: new Date().toISOString(), event: "Rời trang" });
+        state.violationLog.push({ time: new Date().toISOString(), event: "Rời trang phòng thi" });
       }
     });
 
@@ -1131,13 +1110,30 @@
       const exam = state.exams.find(e => e.id === sub.examId);
       if (!exam) return `<button id="btn-back-home" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">Quay lại</button>`;
       const graded = gradeExam(exam, sub.answers || {});
+      const allQs = getAllQuestions(exam);
       return `
         <div class="space-y-4">
           <button id="btn-back-home" class="px-4 py-2 rounded-xl bg-white border border-slate-200 text-sm font-bold">← Quay lại</button>
           <div class="bg-white rounded-2xl border border-slate-200 p-5">
             <h2 class="font-extrabold text-lg">${escapeHtml(exam.title)}</h2>
-            <p class="text-sm text-slate-600 mt-1">Điểm: <strong>${graded.score}/10</strong> • Đúng: <strong>${graded.correctCount}/${graded.totalQuestions}</strong> • Rời trang: <strong>${sub.tabSwitches || 0}</strong></p>
+            <p class="text-sm text-slate-600 mt-1">Thí sinh: <strong>${escapeHtml(sub.studentName)}</strong> • Điểm: <strong class="text-indigo-700">${graded.score}/10</strong> • Đúng: <strong>${graded.correctCount}/${graded.totalQuestions}</strong> • Rời trang: <strong class="${(sub.tabSwitches || 0) > 0 ? 'text-rose-600' : 'text-emerald-600'}">${sub.tabSwitches || 0} lần</strong></p>
           </div>
+
+          <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+            <div class="px-4 py-3 bg-slate-50 border-b font-bold text-xs text-slate-700">Bảng tóm tắt lựa chọn của thí sinh</div>
+            <table class="w-full text-left text-xs">
+              <thead class="border-b bg-slate-50/50"><tr><th class="p-2.5">Câu</th><th class="p-2.5">Đã chọn / nhập</th><th class="p-2.5">Đáp án chuẩn</th><th class="p-2.5">Kết quả</th></tr></thead>
+              <tbody class="divide-y">
+                ${allQs.map(q => {
+                  const det = graded.details[q.number];
+                  const chosenText = formatStudentAnswerText(q, sub.answers?.[q.number]);
+                  const correctText = q.type === "tf" ? (q.statements || []).map(s => `${s.key}:${s.correct ? "Đ" : "S"}`).join(", ") : (q.correct ?? "");
+                  return `<tr><td class="p-2.5 font-bold">Câu ${q.number}</td><td class="p-2.5">${escapeHtml(chosenText)}</td><td class="p-2.5 font-bold text-emerald-700">${escapeHtml(correctText)}</td><td class="p-2.5 font-bold ${det.isCorrect ? 'text-emerald-600' : 'text-rose-600'}">${det.isCorrect ? 'Đúng' : 'Sai'}</td></tr>`;
+                }).join("")}
+              </tbody>
+            </table>
+          </div>
+
           ${(exam.sections || []).map(sec => (sec.questions || []).map(q => {
             const det = graded.details[q.number];
             return `
@@ -1147,7 +1143,7 @@
                   <span class="text-xs font-bold ${det.isCorrect ? 'text-emerald-600' : 'text-rose-600'}">${det.isCorrect ? 'Đúng' : 'Sai'}</span>
                 </div>
                 <div class="text-sm">${q.prompt}</div>
-                <div class="text-xs text-slate-500 mt-2">Đã chọn/nhập: <strong>${escapeHtml(JSON.stringify(sub.answers?.[q.number] ?? ""))}</strong> • Đáp án: <strong class="text-emerald-700">${escapeHtml(q.type === "tf" ? (q.statements || []).map(s => `${s.key}:${s.correct ? "Đ" : "S"}`).join(", ") : (q.correct ?? ""))}</strong></div>
+                <div class="text-xs text-slate-500 mt-2">Đã chọn/nhập: <strong>${escapeHtml(formatStudentAnswerText(q, sub.answers?.[q.number]))}</strong> • Đáp án: <strong class="text-emerald-700">${escapeHtml(q.type === "tf" ? (q.statements || []).map(s => `${s.key}:${s.correct ? "Đ" : "S"}`).join(", ") : (q.correct ?? ""))}</strong></div>
               </div>
             `;
           }).join("")).join("")}
@@ -1212,9 +1208,10 @@
                       <td class="p-3 font-bold">${escapeHtml(s.studentName)}</td>
                       <td class="p-3">${escapeHtml(s.examTitle)}</td>
                       <td class="p-3 font-bold">${s.score}/10</td>
-                      <td class="p-3 font-bold ${s.tabSwitches > 0 ? 'text-rose-600' : 'text-emerald-600'}">${s.tabSwitches || 0}</td>
-                      <td class="p-3 text-right">
+                      <td class="p-3 font-bold ${s.tabSwitches > 0 ? 'text-rose-600' : 'text-emerald-600'}">${s.tabSwitches || 0} lần</td>
+                      <td class="p-3 text-right whitespace-nowrap">
                         <button data-admin-review-sub="${s.id}" class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-bold mr-1">Xem bài</button>
+                        <button data-admin-log-sub="${s.id}" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-xs font-bold mr-1">Nhật ký</button>
                         <button data-grant-retake="${s.studentUid}::${s.examId}" class="px-2.5 py-1 rounded-lg bg-amber-500 text-white text-xs font-bold">Cho làm lại</button>
                       </td>
                     </tr>
@@ -1249,6 +1246,15 @@
         if (!sub) return;
         state.currentSubmission = sub; state.reviewFilter = "all"; state.currentView = "result"; render();
       }));
+      document.querySelectorAll("[data-admin-log-sub]").forEach(btn => btn.addEventListener("click", () => {
+        const sub = state.submissions.find(s => s.id === btn.dataset.adminLogSub);
+        if (!sub) return;
+        const logs = Array.isArray(sub.violationLog) ? sub.violationLog : [];
+        openModal("Nhật ký rời trang", logs.length === 0
+          ? `<p class="text-emerald-700 font-medium">Thí sinh không rời khỏi trang trong suốt quá trình làm bài.</p>`
+          : `<ul class="space-y-2">${logs.map((l, i) => `<li class="p-2.5 rounded-xl bg-rose-50 text-rose-800 text-xs"><strong>Lần ${i + 1}:</strong> ${escapeHtml(l.event || "Rời trang")} — ${formatDateTime(l.time)}</li>`).join("")}</ul>`
+        );
+      }));
       document.querySelectorAll("[data-grant-retake]").forEach(btn => btn.addEventListener("click", async () => {
         const [studentUid, examId] = btn.dataset.grantRetake.split("::");
         await saveRecord("retakeGrants", `${studentUid}_${examId}`, { studentUid, examId, allowed: true, grantedAt: new Date().toISOString() }, true);
@@ -1269,18 +1275,21 @@
         </div>
       `);
       document.getElementById("auth-login-btn")?.addEventListener("click", async () => {
+        if (!auth) return showToast("Chưa kết nối Firebase Auth.", "error");
         try {
           await signInWithEmailAndPassword(auth, document.getElementById("auth-email").value.trim(), document.getElementById("auth-pass").value);
           closeModal(); showToast("Đăng nhập thành công!", "success");
         } catch (err) { showToast("Lỗi: " + err.message, "error"); }
       });
       document.getElementById("auth-register-btn")?.addEventListener("click", async () => {
+        if (!auth) return showToast("Chưa kết nối Firebase Auth.", "error");
         try {
           await createUserWithEmailAndPassword(auth, document.getElementById("auth-email").value.trim(), document.getElementById("auth-pass").value);
           closeModal(); showToast("Đăng ký thành công!", "success");
         } catch (err) { showToast("Lỗi: " + err.message, "error"); }
       });
       document.getElementById("auth-signout-btn")?.addEventListener("click", async () => {
+        if (!auth) return;
         await signOut(auth); closeModal(); showToast("Đã đăng xuất.", "info");
       });
     }
